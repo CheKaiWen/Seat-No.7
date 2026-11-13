@@ -6,19 +6,21 @@ namespace SeatSeven
 {
     public enum Face { Normal, Blink, Happy, Shock, Pain, Sad, Dizzy, Angry }
 
-    public enum EyeShape { Round, Big, Sharp, Sleepy }
+    public enum EyeShape { Round, Big, Sharp, Sleepy, Gentle }
 
     [Flags]
-    public enum FaceMark { None = 0, Mustache = 1, Stubble = 2, Freckles = 4, Wrinkles = 8 }
+    public enum FaceMark { None = 0, Mustache = 1, Stubble = 2, Freckles = 4, Wrinkles = 8, Mole = 16, Eyeshadow = 32 }
 
     /// <summary>How one character's face is drawn.</summary>
     public sealed class FaceStyle
     {
-        public Color Skin = Make.Hex("FBE3D3");
-        public Color Eyes = Make.Hex("5B3A2E");
-        public Color Brows = Make.Hex("4A2E26");
-        public Color Lash = Make.Hex("2A1C22");
-        public Color Mouth = Make.Hex("A3474A");
+        public Color Skin = Geo.Hex("FBE3D3");
+        public Color Eyes = Geo.Hex("5B3A2E");
+        /// <summary>A second iris colour that the bottom of the eye fades to.</summary>
+        public Color EyesLow = Geo.Hex("C98A5E");
+        public Color Brows = Geo.Hex("4A2E26");
+        public Color Lash = Geo.Hex("2A1C22");
+        public Color Mouth = Geo.Hex("B4505A");
         public Color MarkColor = Color.white;
         public bool Female;
         public EyeShape Shape = EyeShape.Round;
@@ -26,289 +28,350 @@ namespace SeatSeven
     }
 
     /// <summary>
-    /// Paints anime faces into the head texture: big eyes with a two-tone iris, a pupil and two
-    /// highlights, a bold upper lash line, brows, a small mouth and blush. The texture covers the
-    /// front of the head; the head mesh maps yaw and pitch to it (see UV).
+    /// Paints anime faces for the head texture: large eyes with a graded iris, pupil, rim and two
+    /// highlights, a bold upper lash with a flick, a lid crease, fine brows, a tiny nose and mouth,
+    /// blush, and the shadow the fringe casts on the forehead. The texture wraps the front of the
+    /// head by angle: one unit of face space is AnglePerUnit degrees, both across and up.
     /// </summary>
     public static class FacePainter
     {
-        public const float YawSpan = 124f;
-        public const float PitchLow = -55f;
-        public const float PitchHigh = 38f;
-        const int Size = 256;
-        const float Aspect = YawSpan / (PitchHigh - PitchLow);
+        public const float YawSpan = 130f;
+        public const float PitchLow = -64f;
+        public const float PitchHigh = 40f;
+        public const float AnglePerUnit = PitchHigh - PitchLow;
+        public const int Size = 256;
+        const float Aspect = YawSpan / AnglePerUnit;
 
+        static readonly Dictionary<(string, Face), Color32[]> PixelCache = new Dictionary<(string, Face), Color32[]>();
         static readonly Dictionary<(string, Face), Texture2D> Cache = new Dictionary<(string, Face), Texture2D>();
 
         /// <summary>Where a direction on the head lands on the face texture (clamped at the edges).</summary>
         public static Vector2 UV(float yawDegrees, float pitchDegrees) =>
-            new Vector2(Mathf.Clamp01(0.5f + yawDegrees / YawSpan), Mathf.Clamp01((pitchDegrees - PitchLow) / (PitchHigh - PitchLow)));
+            new Vector2(Mathf.Clamp01(0.5f + yawDegrees / YawSpan), Mathf.Clamp01((pitchDegrees - PitchLow) / AnglePerUnit));
 
-        /// <summary>The yaw and pitch of a feature drawn at face-space point q.</summary>
-        public static Vector2 Angles(Vector2 q) => new Vector2(q.x / Aspect * YawSpan, (q.y + 0.5f) * (PitchHigh - PitchLow) + PitchLow);
+        /// <summary>Face-space point for a yaw and pitch in degrees.</summary>
+        public static Vector2 At(float yaw, float pitch) => new Vector2(yaw / AnglePerUnit, (pitch - PitchLow) / AnglePerUnit - 0.5f);
 
-        public static Vector2 EyeCentre(FaceStyle style) => new Vector2(style.Shape == EyeShape.Big ? 0.2f : 0.215f, style.Shape == EyeShape.Big ? -0.05f : -0.03f);
+        /// <summary>Yaw and pitch, in degrees, of the centre of the right eye (+x side).</summary>
+        public static Vector2 EyeAngles(FaceStyle style) =>
+            style.Shape == EyeShape.Big ? new Vector2(24f, -11f) : new Vector2(23f, -9f);
+
+        public static void Register(string id, Face face, Texture2D texture)
+        {
+            if (texture != null) Cache[(id, face)] = texture;
+        }
 
         public static Texture2D Get(string id, FaceStyle style, Face face)
         {
             if (Cache.TryGetValue((id, face), out var texture) && texture != null) return texture;
-            texture = Paint(style, face);
-            texture.name = id + " " + face;
+            texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true)
+            {
+                name = id + " " + face,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4,
+            };
+            texture.SetPixels32(Pixels(id, style, face));
+            texture.Apply(true);
             Cache[(id, face)] = texture;
             return texture;
         }
 
-        static Texture2D Paint(FaceStyle style, Face face)
+        /// <summary>The painted face as raw pixels, bottom row first.</summary>
+        public static Color32[] Pixels(string id, FaceStyle style, Face face)
         {
-            var pixels = new Color32[Size * Size];
-            float px = 1.4f / Size;
-            var eye = EyeCentre(style);
-            for (int y = 0; y < Size; y++)
-                for (int x = 0; x < Size; x++)
-                {
-                    var q = new Vector2(((x + 0.5f) / Size - 0.5f) * Aspect, (y + 0.5f) / Size - 0.5f);
-                    var c = style.Skin;
-                    Marks(style, q, ref c, px, face);
-                    Blush(style, q, ref c, face);
-                    float side = q.x < 0f ? -1f : 1f;
-                    // Eye-local space, mirrored so +x always points to the outer corner.
-                    var e = new Vector2((q.x - side * eye.x) * side, q.y - eye.y);
-                    var world = new Vector2(q.x - side * eye.x, q.y - eye.y);
-                    Eye(style, face, e, world, ref c, px);
-                    Brow(style, face, new Vector2((q.x - side * (eye.x - 0.005f)) * side, q.y - (eye.y + EyeSize(style).y + 0.055f)), ref c, px);
-                    Mouth(style, face, new Vector2(q.x, q.y + 0.25f + (style.Shape == EyeShape.Big ? 0.01f : 0f)), ref c, px);
-                    pixels[y * Size + x] = c;
-                }
-            var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true)
-            {
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Trilinear,
-                anisoLevel = 2,
-            };
-            texture.SetPixels32(pixels);
-            texture.Apply(true);
-            return texture;
+            return ChibiFacePainter.Pixels(style, face);
         }
 
-        // ---------------------------------------------------------------- Features
+        public static Color SkinShade(Color skin) => new Color(skin.r * 0.93f, skin.g * 0.78f, skin.b * 0.78f, 1f);
+
+        // ---------------------------------------------------------------- Eyes
 
         static Vector2 EyeSize(FaceStyle style)
         {
             switch (style.Shape)
             {
-                case EyeShape.Big: return new Vector2(0.105f, 0.135f);
-                case EyeShape.Sharp: return new Vector2(0.105f, 0.092f);
-                case EyeShape.Sleepy: return new Vector2(0.098f, 0.088f);
-                default: return style.Female ? new Vector2(0.098f, 0.12f) : new Vector2(0.095f, 0.105f);
+                case EyeShape.Big: return new Vector2(0.118f, 0.142f);
+                case EyeShape.Sharp: return style.Female ? new Vector2(0.112f, 0.1f) : new Vector2(0.108f, 0.086f);
+                case EyeShape.Sleepy: return new Vector2(0.106f, 0.1f);
+                case EyeShape.Gentle: return new Vector2(0.108f, 0.118f);
+                default: return style.Female ? new Vector2(0.108f, 0.124f) : new Vector2(0.104f, 0.102f);
             }
         }
 
-        static void Eye(FaceStyle style, Face face, Vector2 e, Vector2 world, ref Color c, float px)
+        static float Slant(FaceStyle style)
         {
-            var r = EyeSize(style);
-            if (Mathf.Abs(e.x) > r.x * 1.6f || Mathf.Abs(e.y) > r.y * 1.6f) return;
-            float lashWidth = style.Female ? 0.019f : 0.014f;
+            switch (style.Shape)
+            {
+                case EyeShape.Sharp: return 0.16f;
+                case EyeShape.Gentle: return -0.12f;
+                case EyeShape.Sleepy: return -0.08f;
+                default: return 0.04f;
+            }
+        }
+
+        static void Eye(FaceStyle style, Face face, Vector2 e, float side, Vector2 r, ref Color c, float px)
+        {
+            if (Mathf.Abs(e.x) > r.x * 1.7f || Mathf.Abs(e.y) > r.y * 1.7f) return;
+            float lashWidth = style.Female ? 0.016f : 0.0125f;
+            var lash = style.Lash;
 
             switch (face)
             {
                 case Face.Blink:
                 {
-                    // Lid closed: a soft curve like the lower lid.
-                    float line = Mathf.Abs(e.y - (-r.y * 0.25f + 1.7f * e.x * e.x / r.x)) - lashWidth * 0.55f;
-                    line = Mathf.Max(line, Mathf.Abs(e.x) - r.x * 1.02f);
-                    Over(ref c, style.Lash, Cover(line, px));
-                    if (style.Female) Over(ref c, style.Lash, Cover(Segment(e, new Vector2(r.x * 0.9f, -r.y * 0.25f + 1.7f * r.x * 0.81f), new Vector2(r.x * 1.2f, -r.y * 0.05f)) - 0.008f, px));
+                    float curve = -r.y * 0.35f + 1.5f * e.x * e.x / r.x;
+                    float line = Mathf.Max(Mathf.Abs(e.y - curve) - lashWidth * 0.6f * (0.7f + 0.5f * Mathf.Clamp01(e.x / r.x + 0.5f)), Mathf.Abs(e.x) - r.x * 1.05f);
+                    Over(ref c, lash, Cover(line, px));
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x0 = r.x * (0.55f + i * 0.2f);
+                        float y0 = -r.y * 0.35f + 1.5f * x0 * x0 / r.x;
+                        Over(ref c, lash, Cover(Segment(e, new Vector2(x0, y0), new Vector2(x0 + 0.018f, y0 - 0.024f)) - 0.0045f, px));
+                    }
                     return;
                 }
                 case Face.Happy:
                 {
-                    float arc = Mathf.Abs((e - new Vector2(0f, -r.y * 0.45f)).magnitude - r.x * 0.85f) - lashWidth * 0.6f;
-                    arc = Mathf.Max(arc, -(e.y + r.y * 0.25f));
-                    Over(ref c, style.Lash, Cover(arc, px));
+                    float arc = Mathf.Abs((e - new Vector2(0f, -r.y * 0.75f)).magnitude - r.x * 0.98f) - lashWidth * 0.62f;
+                    arc = Mathf.Max(arc, -(e.y + r.y * 0.12f));
+                    Over(ref c, lash, Cover(arc, px));
                     return;
                 }
                 case Face.Pain:
                 {
-                    float a = Segment(e, new Vector2(r.x * 0.75f, r.y * 0.5f), new Vector2(-r.x * 0.55f, 0f));
-                    float b = Segment(e, new Vector2(-r.x * 0.55f, 0f), new Vector2(r.x * 0.75f, -r.y * 0.5f));
-                    Over(ref c, style.Lash, Cover(Mathf.Min(a, b) - lashWidth * 0.55f, px));
+                    float a = Segment(e, new Vector2(r.x * 0.8f, r.y * 0.5f), new Vector2(-r.x * 0.6f, 0f));
+                    float b = Segment(e, new Vector2(-r.x * 0.6f, 0f), new Vector2(r.x * 0.8f, -r.y * 0.5f));
+                    Over(ref c, lash, Cover(Mathf.Min(a, b) - lashWidth * 0.55f, px));
                     return;
                 }
                 case Face.Dizzy:
                 {
-                    float ring1 = Mathf.Abs(e.magnitude - r.x * 0.78f) - 0.009f;
-                    float ring2 = Mathf.Abs((e - new Vector2(0.01f, 0.005f)).magnitude - r.x * 0.42f) - 0.009f;
-                    float dot = (e - new Vector2(0.015f, 0.01f)).magnitude - 0.014f;
-                    Over(ref c, style.Lash, Cover(Mathf.Min(ring1, Mathf.Min(ring2, dot)), px));
+                    float angle = Mathf.Atan2(e.y, e.x);
+                    float radius = e.magnitude / r.x;
+                    float spiral = Mathf.Abs(Mathf.Repeat(radius * 2.4f - angle / (2f * Mathf.PI), 1f) - 0.5f) * r.x / 2.4f - 0.006f;
+                    spiral = Mathf.Max(spiral, e.magnitude - r.x * 0.92f);
+                    Over(ref c, lash, Cover(spiral, px));
                     return;
                 }
             }
 
-            // Open eye.
-            var size = face == Face.Shock ? r * new Vector2(1.04f, 1.1f) : r;
-            float white = Ellipse(e, size);
-            // Upper lid: sad droops it, angry slants it down at the inner corner, sleepy eyes are half shut.
+            // ---- Open eye.
+            var size = face == Face.Shock ? new Vector2(r.x * 1.04f, r.y * 1.1f) : r;
+            // Anime eyes are flatter on top than below.
+            float white = Ellipse(e, new Vector2(size.x, e.y > 0f ? size.y * 0.9f : size.y));
             float lid = size.y * 2f;
-            if (face == Face.Sad) lid = size.y * 0.35f - e.x * 0.25f;
-            else if (face == Face.Angry) lid = size.y * 0.45f + e.x * 0.45f;
-            else if (style.Shape == EyeShape.Sleepy) lid = size.y * 0.55f;
+            if (face == Face.Sad) lid = size.y * 0.38f - e.x * 0.3f;
+            else if (face == Face.Angry) lid = size.y * 0.42f + e.x * 0.5f;
+            else if (style.Shape == EyeShape.Sleepy) lid = size.y * 0.5f;
             float open = Mathf.Max(white, e.y - lid);
+            float top = Mathf.Min(lid, size.y * 0.9f);
 
-            var sclera = Color.Lerp(new Color(0.99f, 0.98f, 1f), style.Skin * 0.82f, Mathf.Clamp01((e.y - (Mathf.Min(lid, size.y) - size.y * 0.55f)) / (size.y * 0.5f)));
-            Over(ref c, sclera, Cover(open, px));
+            // White of the eye, shaded under the upper lid.
+            var sclera = new Color(0.985f, 0.985f, 1f);
+            var scleraShade = Geo.Mix(new Color(0.72f, 0.72f, 0.86f), style.Skin, 0.35f);
+            float lidShade = Geo.Smooth(top - size.y * 0.75f, top - size.y * 0.15f, e.y);
+            Over(ref c, Geo.Mix(sclera, scleraShade, lidShade), Cover(open, px));
 
-            float irisScale = face == Face.Shock ? 0.48f : 1f;
-            var irisR = new Vector2(size.x * 0.8f, size.y * 0.9f) * irisScale;
-            var irisC = new Vector2(0f, face == Face.Shock ? -0.005f : -size.y * 0.1f);
+            // Iris: tall, dark at the top under the lid, bright at the bottom.
+            float scale = face == Face.Shock ? 0.5f : 1f;
+            var irisR = new Vector2(size.x * 0.76f, size.y * 0.93f) * scale;
+            var irisC = new Vector2(-size.x * 0.03f, face == Face.Shock ? 0f : -size.y * 0.05f);
             float iris = Ellipse(e - irisC, irisR);
             float inside = Mathf.Max(iris, open);
-            float shade = Mathf.Clamp01((e.y - irisC.y) / (irisR.y * 2f) + 0.5f);
-            var irisColour = Color.Lerp(style.Eyes * 1.3f + new Color(0.12f, 0.12f, 0.12f), style.Eyes * 0.38f, shade);
-            if (iris > -0.012f * irisScale) irisColour *= 0.62f;
-            irisColour.a = 1f;
+            float v = Mathf.Clamp01((e.y - irisC.y) / (irisR.y * 2f) + 0.5f);
+            var deep = Geo.Tone(style.Eyes, 0.42f);
+            var irisColour = Geo.Mix(style.EyesLow, style.Eyes, Geo.Smooth(0.05f, 0.5f, v));
+            irisColour = Geo.Mix(irisColour, deep, Geo.Smooth(0.5f, 0.92f, v));
+            // A darker rim keeps the iris crisp against the white.
+            if (iris > -irisR.x * 0.13f) irisColour = Geo.Mix(irisColour, Geo.Tone(style.Eyes, 0.3f), 0.85f);
             Over(ref c, irisColour, Cover(inside, px));
 
-            float pupil = Ellipse(e - irisC - new Vector2(0f, 0.004f), new Vector2(irisR.x * 0.42f, irisR.y * 0.5f));
-            var pupilColour = style.Eyes * 0.18f;
-            pupilColour.a = 1f;
-            Over(ref c, pupilColour, Cover(Mathf.Max(pupil, open), px));
+            // Pupil, with a soft ring of the iris colour around it.
+            var pupilR = new Vector2(irisR.x * 0.4f, irisR.y * 0.46f);
+            var pupilC = irisC + new Vector2(0f, irisR.y * 0.06f);
+            float pupil = Ellipse(e - pupilC, pupilR);
+            Over(ref c, Geo.Tone(style.Eyes, 0.16f), Cover(Mathf.Max(pupil, open), px));
 
-            // A glow at the bottom of the iris.
-            float glow = Ellipse(e - irisC - new Vector2(0f, -irisR.y * 0.55f), new Vector2(irisR.x * 0.7f, irisR.y * 0.3f));
-            var glowColour = Color.Lerp(style.Eyes, Color.white, 0.55f);
-            Over(ref c, glowColour, Cover(Mathf.Max(glow, open), px) * 0.6f);
+            // Bright crescent at the bottom of the iris.
+            float crescent = Mathf.Max(Ellipse(e - irisC, irisR * 0.86f), -Ellipse(e - irisC - new Vector2(0f, irisR.y * 0.34f), new Vector2(irisR.x * 0.98f, irisR.y * 0.9f)));
+            var bright = Geo.Mix(style.EyesLow, Color.white, 0.5f);
+            Over(ref c, bright, Cover(Mathf.Max(crescent, open), px) * 0.85f);
 
-            // Highlights sit on the same side in both eyes, as if lit from one window.
-            float h1 = (world - new Vector2(-0.032f * irisScale, size.y * 0.38f)).magnitude - 0.027f * Mathf.Max(irisScale, 0.7f);
-            float h2 = (world - new Vector2(0.03f * irisScale, -size.y * 0.42f)).magnitude - 0.012f;
+            // Highlights fall on the same side of both eyes, as if lit from one window.
+            var world = new Vector2(e.x * side, e.y);
+            float h1 = Ellipse(Rotate(world - new Vector2(-size.x * 0.3f * scale, top - size.y * 0.52f), 0.5f), new Vector2(size.x * 0.25f, size.y * 0.15f) * Mathf.Max(scale, 0.75f));
+            float h2 = (world - new Vector2(size.x * 0.3f * scale, irisC.y - irisR.y * 0.52f)).magnitude - size.x * 0.085f;
             Over(ref c, Color.white, Cover(Mathf.Max(Mathf.Min(h1, h2), open), px));
 
-            // The bold upper lash, thicker towards the outer corner.
-            float topEdge = Mathf.Max(Mathf.Abs(Mathf.Max(white, e.y - lid)) - lashWidth * (0.55f + 0.6f * Mathf.Clamp01(e.x / size.x + 0.3f)), -(e.y - Mathf.Min(lid, size.y) * 0.05f + size.y * 0.25f));
-            Over(ref c, style.Lash, Cover(topEdge, px));
-            if (face != Face.Shock)
+            // The bold upper lash, thicker towards the outer corner, with a flick beyond it.
+            float grow = Mathf.Clamp01(e.x / size.x * 0.5f + 0.5f);
+            float thick = lashWidth * (0.6f + 0.75f * grow);
+            float upper = Mathf.Abs(open + thick * 0.35f) - thick;
+            upper = Mathf.Max(upper, -(e.y - (top - size.y * 0.9f)));
+            Over(ref c, lash, Cover(upper, px));
+            if (face != Face.Shock && top > size.y * 0.45f)
             {
-                float flick = Segment(e, new Vector2(size.x * 0.82f, size.y * 0.3f), new Vector2(size.x * 1.28f, size.y * (style.Female ? 0.62f : 0.45f))) - (style.Female ? 0.011f : 0.007f);
-                if (Mathf.Min(lid, size.y) > size.y * 0.5f) Over(ref c, style.Lash, Cover(flick, px));
+                var corner = new Vector2(size.x * 0.9f, size.y * 0.32f);
+                float flick = Wedge(e, corner, corner + new Vector2(size.x * 0.42f, size.y * (style.Female ? 0.36f : 0.2f)), style.Female ? 0.016f : 0.011f);
+                Over(ref c, lash, Cover(flick, px));
+                if (style.Female)
+                {
+                    var second = new Vector2(size.x * 0.98f, size.y * 0.08f);
+                    Over(ref c, lash, Cover(Wedge(e, second, second + new Vector2(size.x * 0.3f, size.y * 0.1f), 0.009f), px));
+                }
             }
-            // A light lower lash on the outer half.
-            float lower = Mathf.Max(Mathf.Abs(white) - 0.0045f, Mathf.Max(e.y + size.y * 0.35f, -e.x - size.x * 0.1f));
-            Over(ref c, Color.Lerp(style.Lash, style.Skin, 0.4f), Cover(lower, px));
+            // Lid crease: a fine line above the lash.
+            float crease = Mathf.Abs(Ellipse(e - new Vector2(0f, size.y * 0.16f), new Vector2(size.x * 1.0f, size.y * 0.92f))) - 0.0032f;
+            crease = Mathf.Max(crease, Mathf.Max(-(e.y - size.y * 0.75f), Mathf.Abs(e.x) - size.x * 0.62f));
+            if (top > size.y * 0.6f) Over(ref c, Geo.Mix(lash, style.Skin, 0.45f), Cover(crease, px));
+            // Lower lash: a light line along the outer part.
+            float lower = Mathf.Max(Mathf.Abs(white) - 0.0042f, Mathf.Max(e.y + size.y * 0.3f, -e.x - size.x * 0.05f));
+            Over(ref c, Geo.Mix(lash, style.Skin, 0.35f), Cover(lower, px));
         }
 
         static void Brow(FaceStyle style, Face face, Vector2 b, ref Color c, float px)
         {
-            if (Mathf.Abs(b.x) > 0.12f || Mathf.Abs(b.y) > 0.08f) return;
-            float tilt = face == Face.Sad || face == Face.Pain ? -0.38f : face == Face.Angry ? 0.5f : 0f;
-            float lift = face == Face.Shock || face == Face.Happy ? 0.022f : 0f;
-            float curve = lift + tilt * b.x - 1.6f * b.x * b.x;
-            float thick = (style.Female ? 0.008f : 0.012f) * Mathf.Lerp(1.15f, 0.55f, Mathf.Clamp01((b.x + 0.07f) / 0.14f));
-            if ((style.Marks & FaceMark.Mustache) != 0) thick *= 1.5f;
-            float d = Mathf.Max(Mathf.Abs(b.y - curve) - thick, Mathf.Abs(b.x) - 0.07f);
+            if (Mathf.Abs(b.x) > 0.14f || Mathf.Abs(b.y) > 0.09f) return;
+            float tilt = face == Face.Sad || face == Face.Pain ? -0.42f : face == Face.Angry ? 0.55f : style.Shape == EyeShape.Sharp ? 0.12f : style.Shape == EyeShape.Gentle ? -0.1f : 0f;
+            float lift = face == Face.Shock ? 0.03f : face == Face.Happy ? 0.018f : 0f;
+            float curve = lift + tilt * b.x - 1.5f * b.x * b.x;
+            float t = Mathf.Clamp01((b.x + 0.085f) / 0.17f);
+            float thick = (style.Female ? 0.0065f : 0.0105f) * Mathf.Lerp(1.2f, 0.35f, t);
+            if ((style.Marks & FaceMark.Mustache) != 0) thick *= 1.7f;
+            float d = Mathf.Max(Mathf.Abs(b.y - curve) - thick, Mathf.Abs(b.x) - 0.085f);
             Over(ref c, style.Brows, Cover(d, px));
+        }
+
+        // ---------------------------------------------------------------- Nose, mouth, cheeks
+
+        static void Nose(FaceStyle style, Vector2 q, ref Color c, float px)
+        {
+            var n = q - At(0f, -27.5f);
+            if (Mathf.Abs(n.x) > 0.05f || Mathf.Abs(n.y) > 0.05f) return;
+            var shade = Geo.Mix(SkinShade(style.Skin), Geo.Hex("B5616B"), 0.35f);
+            float tick = Segment(n, new Vector2(0.006f, 0.014f), new Vector2(0.012f, -0.008f)) - 0.0045f;
+            Over(ref c, shade, Cover(tick, px) * 0.9f);
+            float glint = (n - new Vector2(-0.006f, 0.004f)).magnitude - 0.006f;
+            Over(ref c, Color.white, Cover(glint, px) * 0.55f);
         }
 
         static void Mouth(FaceStyle style, Face face, Vector2 m, ref Color c, float px)
         {
-            if (Mathf.Abs(m.x) > 0.1f || Mathf.Abs(m.y) > 0.09f) return;
-            var dark = style.Mouth * 0.62f;
-            dark.a = 1f;
+            if (Mathf.Abs(m.x) > 0.11f || Mathf.Abs(m.y) > 0.1f) return;
+            var line = Geo.Tone(style.Mouth, 0.6f);
+            var inner = Geo.Tone(style.Mouth, 0.5f);
             switch (face)
             {
                 case Face.Happy:
                 {
-                    // Open "D" smile with a tongue.
-                    float open = Mathf.Max(Ellipse(m - new Vector2(0f, 0.012f), new Vector2(0.06f, 0.05f)), m.y - 0.012f);
-                    Over(ref c, dark, Cover(open, px));
-                    float tongue = Mathf.Max((m - new Vector2(0f, -0.04f)).magnitude - 0.028f, open);
-                    Over(ref c, Color.Lerp(style.Mouth, Color.white, 0.35f), Cover(tongue, px));
+                    float open = Mathf.Max(Ellipse(m - new Vector2(0f, 0.016f), new Vector2(0.062f, 0.058f)), m.y - 0.014f);
+                    Over(ref c, inner, Cover(open, px));
+                    float tongue = Mathf.Max((m - new Vector2(0f, -0.05f)).magnitude - 0.034f, open);
+                    Over(ref c, Geo.Mix(style.Mouth, Color.white, 0.3f), Cover(tongue, px));
+                    Over(ref c, Color.white, Cover(Mathf.Max(m.y - 0.014f, Mathf.Max(-(m.y - 0.004f), open)), px));
+                    Over(ref c, line, Cover(Mathf.Abs(open) - 0.004f, px));
                     return;
                 }
                 case Face.Shock:
-                {
-                    float o = Ellipse(m, new Vector2(0.026f, 0.034f));
-                    Over(ref c, dark, Cover(o, px));
+                    Over(ref c, inner, Cover(Ellipse(m - new Vector2(0f, -0.006f), new Vector2(0.024f, 0.034f)), px));
                     return;
-                }
                 case Face.Angry:
                 {
-                    float shout = Ellipse(m - new Vector2(0f, -0.004f), new Vector2(0.036f, 0.022f));
-                    Over(ref c, dark, Cover(shout, px));
+                    float shout = Mathf.Max(Ellipse(m - new Vector2(0f, -0.004f), new Vector2(0.046f, 0.034f)), m.y - 0.012f - Mathf.Abs(m.x) * 0.2f);
+                    Over(ref c, inner, Cover(shout, px));
+                    Over(ref c, Color.white, Cover(Mathf.Max(shout, -(m.y - 0.002f)), px));
                     return;
                 }
                 case Face.Pain:
                 {
-                    float teeth = RoundBox(m, new Vector2(0.05f, 0.017f), 0.012f);
-                    Over(ref c, Color.white, Cover(teeth, px));
-                    Over(ref c, dark, Cover(Mathf.Abs(teeth) - 0.004f, px));
-                    Over(ref c, dark, Cover(Mathf.Max(Mathf.Abs(m.y) - 0.0025f, teeth), px));
+                    float wave = Mathf.Max(Mathf.Abs(m.y - 0.012f * Mathf.Sin(m.x * 95f)) - 0.0048f, Mathf.Abs(m.x) - 0.055f);
+                    Over(ref c, line, Cover(wave, px));
                     return;
                 }
                 case Face.Dizzy:
                 {
-                    float wave = Mathf.Max(Mathf.Abs(m.y - 0.008f * Mathf.Sin(m.x * 110f)) - 0.0045f, Mathf.Abs(m.x) - 0.05f);
-                    Over(ref c, dark, Cover(wave, px));
+                    float o = Mathf.Abs(Ellipse(m, new Vector2(0.03f, 0.022f))) - 0.0045f;
+                    Over(ref c, line, Cover(o, px));
                     return;
                 }
                 case Face.Sad:
                 {
-                    float frown = Mathf.Max(Mathf.Abs(m.y - (0.012f - 3f * m.x * m.x)) - 0.0045f, Mathf.Abs(m.x) - 0.035f);
-                    Over(ref c, dark, Cover(frown, px));
+                    float frown = Mathf.Max(Mathf.Abs(m.y - (0.008f - 3.2f * m.x * m.x)) - 0.0046f, Mathf.Abs(m.x) - 0.034f);
+                    Over(ref c, line, Cover(frown, px));
                     return;
                 }
                 default:
                 {
-                    float smile = Mathf.Max(Mathf.Abs(m.y - (-0.004f + 3.4f * m.x * m.x)) - 0.0045f, Mathf.Abs(m.x) - 0.038f);
-                    Over(ref c, dark, Cover(smile, px));
+                    // A small smile: a fine line that lifts at the corners, with a soft lip below.
+                    float width = style.Female ? 0.036f : 0.042f;
+                    float smile = Mathf.Max(Mathf.Abs(m.y - (-0.004f + 4.2f * m.x * m.x)) - Mathf.Lerp(0.0048f, 0.0026f, Mathf.Abs(m.x) / width), Mathf.Abs(m.x) - width);
+                    Over(ref c, line, Cover(smile, px));
+                    float lip = Ellipse(m - new Vector2(0f, -0.022f), new Vector2(0.02f, 0.006f));
+                    Over(ref c, Geo.Mix(style.Skin, style.Mouth, style.Female ? 0.55f : 0.25f), Mathf.Clamp01(-lip / 0.006f) * 0.7f);
                     return;
                 }
             }
         }
 
-        static void Blush(FaceStyle style, Vector2 q, ref Color c, Face face)
+        static void Blush(FaceStyle style, Vector2 q, ref Color c, Face face, float px)
         {
-            var p = new Vector2(Mathf.Abs(q.x) - 0.27f, q.y + 0.145f);
-            if (Mathf.Abs(p.x) > 0.12f || Mathf.Abs(p.y) > 0.08f) return;
-            float d = Ellipse(p, new Vector2(0.075f, 0.034f));
-            float strength = face == Face.Happy ? 0.5f : face == Face.Pain || face == Face.Dizzy ? 0.15f : 0.3f;
-            Over(ref c, new Color(1f, 0.55f, 0.6f), Mathf.Clamp01(-d / 0.03f) * strength);
-            if (face == Face.Happy)
-                for (int i = -1; i <= 1; i++)
-                {
-                    float hatch = Segment(p, new Vector2(i * 0.03f - 0.008f, -0.012f), new Vector2(i * 0.03f + 0.008f, 0.012f)) - 0.0035f;
-                    Over(ref c, new Color(0.95f, 0.45f, 0.5f), Cover(hatch, 1.4f / Size) * 0.7f);
-                }
+            var p = new Vector2(Mathf.Abs(q.x), q.y) - At(31f, -23f);
+            if (Mathf.Abs(p.x) > 0.14f || Mathf.Abs(p.y) > 0.09f) return;
+            float d = Ellipse(p, new Vector2(0.085f, 0.04f));
+            float strength = face == Face.Happy ? 0.55f : face == Face.Pain || face == Face.Dizzy ? 0.12f : style.Female || style.Shape == EyeShape.Big ? 0.34f : 0.18f;
+            Over(ref c, new Color(1f, 0.52f, 0.56f), Mathf.Clamp01(-d / 0.035f) * strength);
+            if (face != Face.Happy) return;
+            for (int i = -1; i <= 1; i++)
+            {
+                float hatch = Segment(p, new Vector2(i * 0.03f - 0.008f, -0.013f), new Vector2(i * 0.03f + 0.008f, 0.013f)) - 0.0034f;
+                Over(ref c, new Color(0.95f, 0.42f, 0.48f), Cover(hatch, px) * 0.75f);
+            }
         }
 
-        static void Marks(FaceStyle style, Vector2 q, ref Color c, float px, Face face)
+        static void Marks(FaceStyle style, Vector2 q, ref Color c, float px, Face face, Vector2 eye, Vector2 eyeSize)
         {
             if (style.Marks == FaceMark.None) return;
             if ((style.Marks & FaceMark.Stubble) != 0)
             {
-                float jaw = Ellipse(q - new Vector2(0f, -0.29f), new Vector2(0.2f, 0.11f));
-                Over(ref c, style.Skin * 0.83f, Mathf.Clamp01(-jaw / 0.05f) * 0.55f);
+                float jaw = Ellipse(q - At(0f, -47f), new Vector2(0.21f, 0.115f));
+                Over(ref c, Geo.Mix(style.Skin, style.Brows, 0.3f), Mathf.Clamp01(-jaw / 0.05f) * 0.5f);
             }
             if ((style.Marks & FaceMark.Mustache) != 0)
             {
-                var m = new Vector2(Mathf.Abs(q.x) - 0.045f, q.y + 0.205f);
-                float stache = Ellipse(Rotate(m, -0.25f), new Vector2(0.05f, 0.017f));
+                var m = new Vector2(Mathf.Abs(q.x) - 0.05f, q.y - At(0f, -35f).y);
+                float stache = Ellipse(Rotate(m, -0.3f), new Vector2(0.058f, 0.02f));
                 Over(ref c, style.MarkColor, Cover(stache, px));
+                Over(ref c, Geo.Tone(style.MarkColor, 0.8f), Cover(Mathf.Abs(stache) - 0.003f, px));
             }
             if ((style.Marks & FaceMark.Freckles) != 0)
             {
-                var f = new Vector2(Mathf.Abs(q.x) - 0.27f, q.y + 0.12f);
-                for (int i = 0; i < 3; i++)
+                var f = new Vector2(Mathf.Abs(q.x), q.y) - At(26f, -20f);
+                for (int i = 0; i < 4; i++)
                 {
-                    float dot = (f - new Vector2(-0.03f + i * 0.03f, (i % 2) * 0.015f)).magnitude - 0.0055f;
-                    Over(ref c, style.Skin * 0.7f, Cover(dot, px));
+                    float dot = (f - new Vector2(-0.035f + i * 0.026f, (i % 2) * 0.016f - 0.006f)).magnitude - 0.0052f;
+                    Over(ref c, Geo.Tone(style.Skin, 0.72f), Cover(dot, px));
                 }
             }
             if ((style.Marks & FaceMark.Wrinkles) != 0)
             {
-                var w = new Vector2(Mathf.Abs(q.x) - 0.33f, q.y + 0.03f);
-                float line = Segment(w, new Vector2(0f, 0.005f), new Vector2(0.03f, 0.02f)) - 0.003f;
-                float line2 = Segment(w, new Vector2(0f, -0.01f), new Vector2(0.03f, -0.02f)) - 0.003f;
-                Over(ref c, style.Skin * 0.7f, Cover(Mathf.Min(line, line2), px));
+                var w = new Vector2(Mathf.Abs(q.x) - (eye.x + eyeSize.x * 1.25f), q.y - eye.y);
+                float line = Segment(w, new Vector2(0f, 0.012f), new Vector2(0.034f, 0.03f)) - 0.003f;
+                float line2 = Segment(w, new Vector2(0f, -0.012f), new Vector2(0.034f, -0.026f)) - 0.003f;
+                var fold = new Vector2(Mathf.Abs(q.x), q.y) - At(13f, -30f);
+                float line3 = Segment(fold, Vector2.zero, new Vector2(0.03f, -0.07f)) - 0.003f;
+                Over(ref c, Geo.Tone(style.Skin, 0.74f), Cover(Mathf.Min(line, Mathf.Min(line2, line3)), px));
+            }
+            if ((style.Marks & FaceMark.Mole) != 0)
+            {
+                float mole = (q - (new Vector2(eye.x + 0.03f, eye.y - eyeSize.y - 0.035f))).magnitude - 0.0065f;
+                Over(ref c, Geo.Tone(style.Brows, 0.8f), Cover(mole, px));
+            }
+            if ((style.Marks & FaceMark.Eyeshadow) != 0)
+            {
+                var s = new Vector2(Mathf.Abs(q.x) - eye.x, q.y - eye.y);
+                float lidArea = Ellipse(s - new Vector2(eyeSize.x * 0.25f, eyeSize.y * 0.75f), new Vector2(eyeSize.x * 1.1f, eyeSize.y * 0.6f));
+                Over(ref c, style.MarkColor, Mathf.Clamp01(-lidArea / 0.03f) * 0.45f);
             }
         }
 
@@ -319,12 +382,12 @@ namespace SeatSeven
         static void Over(ref Color c, Color colour, float alpha)
         {
             if (alpha <= 0f) return;
-            c = Color.Lerp(c, new Color(colour.r, colour.g, colour.b, 1f), alpha);
+            c = new Color(c.r + (colour.r - c.r) * alpha, c.g + (colour.g - c.g) * alpha, c.b + (colour.b - c.b) * alpha, 1f);
         }
 
         static float Ellipse(Vector2 p, Vector2 r)
         {
-            float k = new Vector2(p.x / r.x, p.y / r.y).magnitude;
+            float k = Mathf.Sqrt(p.x * p.x / (r.x * r.x) + p.y * p.y / (r.y * r.y));
             return (k - 1f) * Mathf.Min(r.x, r.y);
         }
 
@@ -336,10 +399,13 @@ namespace SeatSeven
             return (pa - ba * h).magnitude;
         }
 
-        static float RoundBox(Vector2 p, Vector2 half, float radius)
+        /// <summary>A line that is "width" thick at a and tapers to a point at b.</summary>
+        static float Wedge(Vector2 p, Vector2 a, Vector2 b, float width)
         {
-            var q = new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y)) - half + new Vector2(radius, radius);
-            return new Vector2(Mathf.Max(q.x, 0f), Mathf.Max(q.y, 0f)).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0f) - radius;
+            var pa = p - a;
+            var ba = b - a;
+            float h = Mathf.Clamp01(Vector2.Dot(pa, ba) / Vector2.Dot(ba, ba));
+            return (pa - ba * h).magnitude - width * (1f - h);
         }
 
         static Vector2 Rotate(Vector2 p, float angle)

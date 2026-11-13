@@ -51,7 +51,7 @@ namespace SeatSeven
             rig.Pose.localRotation = BaseTurn;
 
             var collider = gameObject.AddComponent<CapsuleCollider>();
-            float top = (rig.HeadY + rig.HeadRadius * 1.15f) * rig.Scale;
+            float top = rig.HeadTop * rig.Scale;
             collider.center = new Vector3(0f, top * 0.5f, 0.08f);
             collider.height = top + 0.25f;
             collider.radius = 0.3f * Mathf.Max(rig.Scale, 0.85f);
@@ -62,7 +62,7 @@ namespace SeatSeven
         // ---------------------------------------------------------------- Positions
 
         /// <summary>The top of the head (hair included), in world space.</summary>
-        public Vector3 HeadTop => transform.position + Vector3.up * ((rig.HeadY + rig.HeadRadius * 1.12f) * rig.Scale);
+        public Vector3 HeadTop => transform.position + Vector3.up * (rig.HeadTop * rig.Scale);
 
         public Vector3 HeadCentre => transform.position + Vector3.up * (rig.HeadY * rig.Scale);
 

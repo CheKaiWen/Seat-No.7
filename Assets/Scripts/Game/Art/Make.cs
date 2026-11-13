@@ -59,10 +59,6 @@ namespace SeatSeven
             return shape;
         }
 
-        public static Color Hex(string hex)
-        {
-            ColorUtility.TryParseHtmlString(hex.StartsWith("#") ? hex : "#" + hex, out var color);
-            return color;
-        }
+        public static Color Hex(string hex) => Geo.Hex(hex);
     }
 }

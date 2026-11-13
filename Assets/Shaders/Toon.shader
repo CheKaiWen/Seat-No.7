@@ -16,6 +16,11 @@ Shader "SeatSeven/Toon"
         _OutlineColor ("Outline Color", Color) = (0.2, 0.13, 0.17, 1)
         _OutlineWidth ("Outline Width", Range(0, 0.02)) = 0.0035
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
+        _SurfaceKind ("Cloth / Face / Hair", Float) = 0
+        _TipColor ("Hair Tip Color", Color) = (1, 1, 1, 1)
+        _TipBlend ("Hair Gradient", Range(0, 1)) = 0
+        _RingY ("Hair Highlight Height", Float) = 0.06
+        _RingWidth ("Hair Highlight Width", Float) = 0.025
     }
 
     SubShader
@@ -39,13 +44,18 @@ Shader "SeatSeven/Toon"
             half4 _OutlineColor;
             float _OutlineWidth;
             half _Cutoff;
+            half _SurfaceKind;
+            half4 _TipColor;
+            half _TipBlend;
+            half _RingY;
+            half _RingWidth;
         CBUFFER_END
         ENDHLSL
 
         Pass
         {
             Name "ForwardToon"
-            Tags { "LightMode" = "UniversalForward" }
+            Tags { "LightMode" = "UniversalForwardOnly" }
             Cull Back
             ZWrite On
 
@@ -77,6 +87,7 @@ Shader "SeatSeven/Toon"
                 float3 positionWS : TEXCOORD1;
                 float3 normalWS : TEXCOORD2;
                 half fog : TEXCOORD3;
+                float3 positionOS : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -91,6 +102,7 @@ Shader "SeatSeven/Toon"
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 output.fog = ComputeFogFactor(position.positionCS.z);
+                output.positionOS = input.positionOS.xyz;
                 return output;
             }
 
@@ -103,6 +115,10 @@ Shader "SeatSeven/Toon"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 half4 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv) * _BaseColor;
+                half isFace = step(0.5h, _SurfaceKind) * (1.0h - step(1.5h, _SurfaceKind));
+                half isHair = step(1.5h, _SurfaceKind);
+                half tip = smoothstep(0.45h, 0.95h, input.uv.y) * _TipBlend * isHair;
+                albedo.rgb = lerp(albedo.rgb, _TipColor.rgb, tip * 0.7h);
                 half3 normal = normalize(input.normalWS);
                 half3 viewDir = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
 
@@ -110,17 +126,22 @@ Shader "SeatSeven/Toon"
                 Light mainLight = GetMainLight(shadowCoord);
                 half shadow = smoothstep(0.35h, 0.65h, mainLight.shadowAttenuation);
                 half lit = Band(dot(normal, mainLight.direction)) * shadow;
+                // Keep painted eyes readable as the face turns; avoid hard sphere-shaped nose shadows.
+                lit = lerp(lit, 0.85h + 0.15h * lit, isFace);
                 half3 lightColor = mainLight.color;
                 half3 ambient = max(unity_AmbientSky.rgb, half3(0.0h, 0.0h, 0.0h));
 
                 // Two tones: full colour in the light, the shade colour in shadow, both topped up by the ambient light.
                 half3 direct = lightColor * lerp(_ShadeColor.rgb, half3(1.0h, 1.0h, 1.0h), lit);
-                half3 color = albedo.rgb * (direct * 0.92h + ambient * 0.62h);
+                half3 color = albedo.rgb * min(direct * 0.82h + ambient * 0.4h + 0.08h, half3(1.22h, 1.22h, 1.22h));
 
                 // A crisp highlight band, used on hair.
                 half3 halfDir = SafeNormalize(mainLight.direction + viewDir);
                 half spec = smoothstep(1.0h - _HighlightSize - 0.015h, 1.0h - _HighlightSize, dot(normal, halfDir)) * lit;
                 color += _HighlightColor.rgb * _HighlightColor.a * spec * lightColor;
+                half ring = 1.0h - smoothstep(_RingWidth * 0.4h, max(_RingWidth, 0.001h),
+                    abs(input.positionOS.y - _RingY + input.positionOS.x * input.positionOS.x * 1.8h));
+                color += _HighlightColor.rgb * ring * isHair * 0.13h * saturate(normal.z * 0.7h + 0.3h);
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 InputData inputData = (InputData)0;
@@ -130,7 +151,7 @@ Shader "SeatSeven/Toon"
                 LIGHT_LOOP_BEGIN(lightCount)
                     Light light = GetAdditionalLight(lightIndex, input.positionWS);
                     half band = Band(dot(normal, light.direction));
-                    color += albedo.rgb * light.color * light.distanceAttenuation * lerp(0.35h, 1.0h, band);
+                    color += albedo.rgb * light.color * light.distanceAttenuation * lerp(0.25h, 0.65h, band) * 0.32h;
                 LIGHT_LOOP_END
                 #endif
 
@@ -146,7 +167,7 @@ Shader "SeatSeven/Toon"
         Pass
         {
             Name "Outline"
-            Tags { "LightMode" = "SRPDefaultUnlit" }
+            Tags { "LightMode" = "SeatSevenOutline" }
             Cull Front
             ZWrite On
 

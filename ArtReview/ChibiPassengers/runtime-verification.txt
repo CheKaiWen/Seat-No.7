@@ -1,0 +1,1 @@
+PASS: 23 native prefabs; 16 main passengers across 16 stations; 8 expression maps per character; seat swap and reaction animations; player loop advancing from frame 1017 to 1218.

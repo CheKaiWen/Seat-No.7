@@ -68,6 +68,8 @@ namespace SeatSeven
             if (thanks)
                 Ui.Size(Ui.Label(column, Loc.T("menu.thanks"), 28, Make.Hex("2E8B57"), TextAnchor.UpperLeft, FontStyle.Bold), 796f);
 
+            OverflowScrollPanel.Attach(column, 72f);
+
             var credit = Ui.Label(screenLayer, Loc.T("menu.credit"), 22, new Color(0.17f, 0.13f, 0.19f, 0.8f), TextAnchor.LowerLeft);
             credit.rectTransform.At(new Vector2(0f, 0f), new Vector2(40f, 28f), new Vector2(1200f, 40f));
         }
@@ -94,6 +96,8 @@ namespace SeatSeven
             int next = Progress.NextToPlay();
             for (int i = 0; i < Levels.All.Length; i++)
                 LevelCard(grid, i, i == next);
+
+            OverflowScrollPanel.Attach(grid, 132f);
 
             var back = Ui.Button(screenLayer, Loc.T("menu.back"), Palette.Button, Palette.Paper, game.ToTitle, 32);
             ((RectTransform)back.transform).At(new Vector2(0.5f, 0f), new Vector2(0f, 34f), new Vector2(300f, 72f));
@@ -180,6 +184,8 @@ namespace SeatSeven
             Ui.Column(tip.gameObject, 4f, new RectOffset(16, 16, 12, 14));
             Ui.Label(tip.transform, Loc.T("plan.tip"), 20, Palette.Gold, TextAnchor.UpperLeft, FontStyle.Bold);
             Ui.Label(tip.transform, Loc.T(level.Id + ".tip"), 23, Palette.Paper, TextAnchor.UpperLeft);
+
+            OverflowScrollPanel.Attach(rect, 32f);
 
             // Top right: moves and the undo, reset and menu buttons.
             var bar = Ui.Rect("Bar", screenLayer).At(new Vector2(1f, 1f), new Vector2(-32f, -32f), new Vector2(1100f, 70f));
@@ -397,6 +403,7 @@ namespace SeatSeven
                 Ui.Size(Ui.Button(buttons, Loc.T("result.adjust"), Palette.ButtonHot, Color.white, game.Adjust, 34), 320f, 84f);
             }
 
+            OverflowScrollPanel.Attach(rect, 32f);
             StartCoroutine(RevealStars(bigStars, stars, rect));
         }
 

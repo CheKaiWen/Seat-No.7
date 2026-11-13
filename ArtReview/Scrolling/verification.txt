@@ -1,0 +1,8 @@
+Normal menu: no unnecessary scrollbar PASS
+Late-game briefing: wheel + scrollbar drag PASS; content=1194.5, viewport=1016.0
+All 16 briefing panels stay on screen; final tip reachable PASS
+Short-window main menu: wheel + scrollbar drag PASS; content=834.4, viewport=579.7
+Short-window station menu: wheel + scrollbar drag PASS; content=734.0, viewport=491.7
+Short-window results: wheel + scrollbar drag PASS; content=900.3, viewport=699.7
+Menu, station select and results stay within the reduced canvas PASS
+Live resize of existing panel: show/hide scrollbar PASS
