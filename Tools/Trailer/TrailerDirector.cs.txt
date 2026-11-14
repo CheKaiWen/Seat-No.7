@@ -139,8 +139,8 @@ namespace SeatSeven
                 K(12f, new Shot(new Vector3(1.3f, 1.0f, -0.55f), 42f, 10f, 2.2f, 34f), new Shot(new Vector3(1.3f, 1.0f, -0.45f), 40f, 10f, 2.6f, 52f), cut: true),
                 K(18f, new Shot(new Vector3(1.3f, 1.0f, 0.75f), 50f, 10f, 2.2f, 34f), new Shot(new Vector3(1.3f, 1.0f, 0.6f), 45f, 10f, 2.6f, 52f)),
                 // The golden 7 on its stand.
-                K(18f, new Shot(new Vector3(0.64f, 0.42f, 0f), -18f, 16f, 1.45f, 30f), new Shot(new Vector3(0.64f, 0.5f, 0f), -18f, 14f, 1.6f, 48f), cut: true),
-                K(23f, new Shot(new Vector3(0.64f, 0.42f, 0f), -6f, 13f, 1.05f, 30f), new Shot(new Vector3(0.64f, 0.5f, 0f), -8f, 12f, 1.25f, 48f)),
+                K(18f, new Shot(new Vector3(0.64f, 0.4f, 0f), 30f, 20f, 1.7f, 30f), new Shot(new Vector3(0.64f, 0.48f, 0f), 30f, 18f, 1.9f, 46f), cut: true),
+                K(23f, new Shot(new Vector3(0.64f, 0.4f, 0f), 20f, 16f, 1.3f, 30f), new Shot(new Vector3(0.64f, 0.48f, 0f), 20f, 15f, 1.5f, 46f)),
                 // The whole compartment, for the title.
                 K(23f, new Shot(new Vector3(0f, 0.9f, 0.4f), -16f, 27f, 8.2f, 38f), new Shot(new Vector3(0f, 0.9f, 0.35f), -12f, 34f, 12.5f, 48f), cut: true),
                 K(31f, new Shot(new Vector3(0f, 0.9f, 0.4f), 8f, 30f, 7.4f, 38f), new Shot(new Vector3(0f, 0.9f, 0.35f), 8f, 38f, 11.5f, 48f)),
@@ -184,8 +184,8 @@ namespace SeatSeven
             yield return Hold(1f);
             Begin("lamp", new List<Key>
             {
-                K(0f, new Shot(new Vector3(1.05f, 1.35f, 0.05f), 32f, 18f, 3.4f, 36f), new Shot(new Vector3(1.05f, 1.3f, 0.05f), 30f, 18f, 4.2f, 52f)),
-                K(40f, new Shot(new Vector3(1.05f, 1.35f, 0.05f), 24f, 16f, 3.2f, 36f), new Shot(new Vector3(1.05f, 1.3f, 0.05f), 22f, 16f, 4.0f, 52f)),
+                K(0f, new Shot(new Vector3(1.0f, 1.3f, 0.05f), 32f, 22f, 4.1f, 36f), new Shot(new Vector3(1.0f, 1.25f, 0.05f), 30f, 22f, 4.9f, 52f)),
+                K(40f, new Shot(new Vector3(1.0f, 1.3f, 0.05f), 24f, 20f, 3.9f, 36f), new Shot(new Vector3(1.0f, 1.25f, 0.05f), 22f, 20f, 4.7f, 52f)),
             });
             Mark("depart");
             game.Depart();
@@ -197,8 +197,8 @@ namespace SeatSeven
 
         static List<Key> Focus(float side) => new List<Key>
         {
-            K(0f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), -side * 32f, 22f, 3.9f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), -side * 30f, 22f, 4.8f, 52f)),
-            K(40f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), -side * 24f, 20f, 3.7f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), -side * 22f, 20f, 4.6f, 52f)),
+            K(0f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), side * 32f, 22f, 4.0f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), side * 30f, 22f, 4.9f, 52f)),
+            K(40f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), side * 24f, 20f, 3.8f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), side * 22f, 20f, 4.7f, 52f)),
         };
 
         /// <summary>Solves a level off camera, then films the ride.</summary>
@@ -266,7 +266,10 @@ namespace SeatSeven
             var drop = Compartment.SeatPoint(seat);
             drop.y = 0.95f;
             Mark("drag " + index + " " + seat);
+            // Nobody standing in front may catch the click meant for this passenger.
+            Grabbable(who);
             yield return Drag(grabAt, lift, drop, fast ? 0.35f : 0.85f);
+            Grabbable(null, all: true);
         }
 
         IEnumerator DragSeven(int seat, bool fast)
@@ -278,7 +281,9 @@ namespace SeatSeven
             var drop = Compartment.PlateHome(seat);
             drop.y = 0.45f;
             Mark("seven " + seat);
+            Grabbable(null);
             yield return Drag(grabAt, lift, drop, fast ? 0.35f : 0.95f);
+            Grabbable(null, all: true);
         }
 
         IEnumerator Drag(Vector3 grabAt, Vector3 lift, Vector3 drop, float seconds)
@@ -297,6 +302,14 @@ namespace SeatSeven
             Point(drop, false);
             yield return null;
             yield return null;
+        }
+
+        /// <summary>Only this passenger's collider stays on (none for null), or all of them again.</summary>
+        void Grabbable(PassengerView only, bool all = false)
+        {
+            foreach (var p in game.Passengers)
+                foreach (var c in p.GetComponents<Collider>())
+                    c.enabled = all || p == only;
         }
 
         void Point(Vector3 world, bool down)
@@ -389,6 +402,14 @@ namespace SeatSeven
                 view.ResetProjectionMatrix();
             }
             ShowOnlyPops();
+
+            // A batchmode player draws nothing by itself, so draw the camera here and keep the picture at once.
+            if (take != null && Application.isBatchMode)
+            {
+                Canvas.ForceUpdateCanvases();
+                view.Render();
+                Capture();
+            }
         }
 
         // Only the words that pop out of the scene stay: no panels, buttons, name tags or tooltips.
@@ -432,8 +453,8 @@ namespace SeatSeven
 
         void Update()
         {
-            // Last frame's picture is finished by now: keep it before this frame draws over it.
-            if (take != null) Capture();
+            // In a windowed player, last frame's picture is finished by now: keep it before this frame draws over it.
+            if (take != null && !Application.isBatchMode) Capture();
             clock += Time.deltaTime;
             if (take != null)
             {
