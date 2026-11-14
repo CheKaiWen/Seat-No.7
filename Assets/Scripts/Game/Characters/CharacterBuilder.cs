@@ -76,22 +76,22 @@ namespace SeatSeven
 
             if (b.Kid)
             {
-                b.R = 0.118f; b.NeckR = 0.028f; b.WaistRing = 4;
+                b.R = 0.128f; b.NeckR = 0.028f; b.WaistRing = 4;
                 b.Hip = 0.06f; b.Waist = 0.165f; b.Bust = 0.23f; b.Shoulder = 0.272f; b.ShoulderX = 0.112f;
                 b.UpperArm = 0.165f; b.Forearm = 0.15f; b.ArmR0 = 0.03f; b.ArmR1 = 0.026f; b.ArmR2 = 0.021f; b.Hand = 0.72f;
                 b.Thigh = 0.25f; b.Shin = 0.26f; b.LegR0 = 0.054f; b.LegR1 = 0.042f; b.LegR2 = 0.029f; b.Foot = 0.155f; b.HipX = 0.058f;
             }
             else if (b.Female)
             {
-                b.R = 0.1335f; b.NeckR = 0.033f; b.WaistRing = 4;
+                b.R = 0.146f; b.NeckR = 0.033f; b.WaistRing = 4;
                 b.Hip = 0.08f; b.Waist = 0.205f; b.Bust = 0.365f; b.Shoulder = 0.43f; b.ShoulderX = 0.148f;
                 b.UpperArm = 0.245f; b.Forearm = 0.215f; b.ArmR0 = 0.034f; b.ArmR1 = 0.029f; b.ArmR2 = 0.023f; b.Hand = 0.9f;
                 b.Thigh = 0.40f; b.Shin = 0.42f; b.LegR0 = 0.07f; b.LegR1 = 0.05f; b.LegR2 = 0.032f; b.Foot = 0.2f; b.HipX = 0.075f;
             }
             else
             {
-                b.R = 0.1335f; b.NeckR = 0.041f; b.WaistRing = 4;
-                b.Hip = 0.08f; b.Waist = 0.225f; b.Bust = 0.41f; b.Shoulder = 0.468f; b.ShoulderX = 0.182f;
+                b.R = 0.146f; b.NeckR = 0.04f; b.WaistRing = 4;
+                b.Hip = 0.08f; b.Waist = 0.225f; b.Bust = 0.41f; b.Shoulder = 0.455f; b.ShoulderX = 0.172f;
                 b.UpperArm = 0.27f; b.Forearm = 0.24f; b.ArmR0 = 0.041f; b.ArmR1 = 0.035f; b.ArmR2 = 0.028f; b.Hand = 1f;
                 b.Thigh = 0.43f; b.Shin = 0.45f; b.LegR0 = 0.074f; b.LegR1 = 0.055f; b.LegR2 = 0.037f; b.Foot = 0.23f; b.HipX = 0.08f;
             }
@@ -122,7 +122,17 @@ namespace SeatSeven
             m.Spec = spec;
         }
 
-        public static CharacterModel Build(CastSpec spec, Kind kind, bool standing = false) => ChibiCharacterBuilder.Build(spec, kind, standing);
+        /// <summary>
+        /// Which cast to use. False (the default) builds the six-heads-tall anime travellers in
+        /// code; true loads the baked chibi prefabs instead. Both sets stay in the project.
+        /// </summary>
+        public static bool Chibi;
+
+        /// <summary>True: the game uses the simple primitive characters in SimpleCharacter. False: the modelled ones (anime, or chibi if Chibi is on).</summary>
+        public static bool Simple = true;
+
+        public static CharacterModel Build(CastSpec spec, Kind kind, bool standing = false) =>
+            Chibi ? ChibiCharacterBuilder.Build(spec, kind, standing) : new CharacterBuilder(spec, kind, standing).Run();
 
         MeshKit K(string material) => m.Kit(node, material);
 

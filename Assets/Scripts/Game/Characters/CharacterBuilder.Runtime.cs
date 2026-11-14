@@ -11,14 +11,19 @@ namespace SeatSeven
         public Transform Root, Pose, Head, ArmLeft, ArmRight, LegLeft, LegRight, Propeller;
         public Material Face, Skin, Top, Bottom;
         public float Scale = 1f, HeadY, HeadRadius, HeadTop, HipHeight;
+        /// <summary>Set only on the simple primitive characters, whose expressions reshape these instead of painting a face.</summary>
+        public Transform[] Eyes;
+        public Transform Mouth;
+        public float EyeSize;
     }
 
     public sealed partial class CharacterBuilder
     {
         public static CharacterRig Build(Transform parent, CastSpec spec, Kind kind, bool standing = false)
         {
+            if (Simple) return SimpleCharacter.Build(parent, spec, kind, standing);
             string key = PassengerModelAsset.ResourceKey(spec.Id, kind, standing);
-            var source = Resources.Load<GameObject>(key);
+            var source = Chibi ? Resources.Load<GameObject>(key) : null;
             if (source != null && source.GetComponent<PassengerModelAsset>() != null)
             {
                 var instance = Object.Instantiate(source, parent, false).GetComponent<PassengerModelAsset>();

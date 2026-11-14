@@ -262,7 +262,7 @@ namespace SeatSeven
                 float side = i == 0 ? -1f : 1f;
                 var shoulder = new Vector3(side * b.ShoulderX, b.Shoulder, -0.02f);
                 var wrist = WristTarget(side, shoulder);
-                var pole = standing ? new Vector3(side * 0.2f, 0f, -1f) : HoldsSomething ? new Vector3(side * 1f, -0.7f, -0.3f) : new Vector3(side * 0.7f, -0.35f, -0.8f);
+                var pole = standing ? new Vector3(side * 0.2f, 0f, -1f) : HoldsSomething ? new Vector3(side * 0.45f, -1f, -0.45f) : new Vector3(side * 0.7f, -0.35f, -0.8f);
                 SolveArm(shoulder, wrist, b.UpperArm, b.Forearm, pole, out var elbow, out wrist);
 
                 var arm = m.Node(i == 0 ? "ArmL" : "ArmR", m.Pose, shoulder);
@@ -285,7 +285,7 @@ namespace SeatSeven
                 else
                 {
                     bool loose = s.Outfit == Outfit.Sweater;
-                    K(sleeve).Ball(Vector3.zero, b.ArmR0 + fat + 0.006f, 12, 8);
+                    K(sleeve).Ball(Vector3.zero, b.ArmR0 + fat + 0.001f, 12, 8);
                     K(sleeve).Limb(Vector3.zero, E, b.ArmR0 + fat, b.ArmR1 + fat, 12);
                     var end = loose ? W + fore * 0.03f : W;
                     K(sleeve).Limb(E, end, b.ArmR1 + fat, b.ArmR2 + fat * (loose ? 2.2f : 1.1f), 12);

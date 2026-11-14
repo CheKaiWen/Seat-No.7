@@ -1,0 +1,504 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace SeatSeven
+{
+    /// <summary>
+    /// Films the trailer footage from the real game. It plays real levels with a virtual mouse,
+    /// moves its own camera, and writes every frame as raw RGB at a fixed 30 frames per second,
+    /// plus a log of every sound effect so the edit can put them back on the right frames.
+    ///
+    /// Only for a recording copy of the project: copy this file to Assets/Scripts/Trailer/TrailerDirector.cs
+    /// and see Tools/Trailer/README.md. It does nothing unless the player is started with -trailer.
+    ///
+    ///   -trailer -out <folder> -w 1920 -h 1080 [-check] [-takes title,plan]
+    /// </summary>
+    [DefaultExecutionOrder(10000)]
+    public sealed class TrailerDirector : MonoBehaviour
+    {
+        const int Fps = 30;
+        const int Supersample = 2;
+
+        static string outDir;
+        static int width, height;
+        static bool check;
+        static HashSet<string> only;
+
+        SeatGame game;
+        Camera view;
+        RenderTexture big, small;
+        Texture2D grab;
+        byte[] buffer;
+        FileStream video;
+        StreamWriter log;
+        Mouse mouse;
+        int frame;
+        float clock;
+        readonly HashSet<string> dumped = new HashSet<string>();
+
+        List<Key> keys;
+        bool Portrait => height > width;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Init()
+        {
+            var args = Environment.GetCommandLineArgs();
+            if (!args.Contains("-trailer")) return;
+            string Arg(string name, string fallback)
+            {
+                int i = Array.IndexOf(args, name);
+                return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback;
+            }
+            outDir = Arg("-out", Path.Combine(Application.dataPath, "..", "Footage"));
+            width = int.Parse(Arg("-w", "1920"));
+            height = int.Parse(Arg("-h", "1080"));
+            check = args.Contains("-check");
+            string takes = Arg("-takes", "");
+            if (takes.Length > 0) only = new HashSet<string>(takes.Split(','));
+            Directory.CreateDirectory(outDir);
+            Directory.CreateDirectory(Path.Combine(outDir, "clips"));
+            var host = new GameObject("Trailer Director");
+            DontDestroyOnLoad(host);
+            host.AddComponent<TrailerDirector>();
+        }
+
+        // ---------------------------------------------------------------- Setup
+
+        IEnumerator Start()
+        {
+            Time.captureFramerate = Fps;
+            Application.runInBackground = true;
+            while ((game = FindAnyObjectByType<SeatGame>()) == null) yield return null;
+            yield return null;
+            view = game.View;
+
+            foreach (var device in InputSystem.devices.ToArray()) InputSystem.DisableDevice(device);
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            mouse = InputSystem.AddDevice<Mouse>("TrailerMouse");
+            mouse.MakeCurrent();
+
+            big = new RenderTexture(width * Supersample, height * Supersample, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            big.Create();
+            small = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            small.Create();
+            view.targetTexture = big;
+            grab = new Texture2D(width, height, TextureFormat.RGB24, false);
+            buffer = new byte[width * height * 3];
+
+            var hud = FindAnyObjectByType<Hud>();
+            var canvas = hud.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = view;
+            canvas.planeDistance = 0.5f;
+
+            Sfx.Played += OnSfx;
+            log = new StreamWriter(Path.Combine(outDir, check ? "check.txt" : "log.txt"));
+            log.WriteLine($"size {width} {height} fps {Fps}");
+
+            Loc.Current = Language.English;
+            game.ShowTitle(false);
+            yield return Hold(2f);
+
+            if (Want("title")) yield return Title();
+            if (Want("plan")) yield return PlanAndRide();
+            if (Want("lamp")) yield return Lamp();
+            if (Want("tunnel")) yield return Ride("tunnel", 4, Focus(-1f));
+            if (Want("ticket")) yield return Ride("ticket", 8, new[] { K(0f, new Shot(new Vector3(0f, 1.05f, 0.1f), 0f, 24f, 5.6f, 36f)) });
+
+            DumpMusic();
+            log.Close();
+            Application.Quit();
+        }
+
+        static bool Want(string take) => only == null || only.Contains(take);
+
+        // ---------------------------------------------------------------- Takes
+
+        /// <summary>The cast riding along on the title screen: window, faces, the lucky plate, the wide view.</summary>
+        IEnumerator Title()
+        {
+            game.ShowTitle(false);
+            yield return Hold(1.5f);
+            Begin("title", new List<Key>
+            {
+                // Out of the window, between the two window seats.
+                K(0f, new Shot(new Vector3(0f, 1.42f, 1.62f), 0f, 4f, 2.5f, 40f), new Shot(new Vector3(0f, 1.42f, 1.62f), 0f, 4f, 2.3f, 60f)),
+                K(6f, new Shot(new Vector3(0.1f, 1.42f, 1.62f), 3f, 3f, 2.2f, 40f), new Shot(new Vector3(0.05f, 1.42f, 1.62f), 2f, 3f, 2.1f, 60f)),
+                // Along bench A: faces, idle breathing and blinking.
+                K(6f, new Shot(new Vector3(-1.3f, 1.0f, 0.75f), -50f, 10f, 2.2f, 34f), new Shot(new Vector3(-1.3f, 1.0f, 0.6f), -45f, 10f, 2.6f, 52f), cut: true),
+                K(12f, new Shot(new Vector3(-1.3f, 1.0f, -0.55f), -42f, 10f, 2.2f, 34f), new Shot(new Vector3(-1.3f, 1.0f, -0.45f), -40f, 10f, 2.6f, 52f)),
+                // Bench B the other way.
+                K(12f, new Shot(new Vector3(1.3f, 1.0f, -0.55f), 42f, 10f, 2.2f, 34f), new Shot(new Vector3(1.3f, 1.0f, -0.45f), 40f, 10f, 2.6f, 52f), cut: true),
+                K(18f, new Shot(new Vector3(1.3f, 1.0f, 0.75f), 50f, 10f, 2.2f, 34f), new Shot(new Vector3(1.3f, 1.0f, 0.6f), 45f, 10f, 2.6f, 52f)),
+                // The golden 7 on its stand.
+                K(18f, new Shot(new Vector3(0.64f, 0.42f, 0f), -18f, 16f, 1.45f, 30f), new Shot(new Vector3(0.64f, 0.5f, 0f), -18f, 14f, 1.6f, 48f), cut: true),
+                K(23f, new Shot(new Vector3(0.64f, 0.42f, 0f), -6f, 13f, 1.05f, 30f), new Shot(new Vector3(0.64f, 0.5f, 0f), -8f, 12f, 1.25f, 48f)),
+                // The whole compartment, for the title.
+                K(23f, new Shot(new Vector3(0f, 0.9f, 0.4f), -16f, 27f, 8.2f, 38f), new Shot(new Vector3(0f, 0.9f, 0.35f), -12f, 34f, 12.5f, 48f), cut: true),
+                K(31f, new Shot(new Vector3(0f, 0.9f, 0.4f), 8f, 30f, 7.4f, 38f), new Shot(new Vector3(0f, 0.9f, 0.35f), 8f, 38f, 11.5f, 48f)),
+            });
+            yield return Hold(31f);
+            End();
+        }
+
+        static readonly Shot Overview = new Shot(new Vector3(0f, 0.62f, 0.1f), 0f, 50f, 6.9f, 38f);
+        static readonly Shot OverviewTall = new Shot(new Vector3(0f, 0.7f, 0.05f), 0f, 60f, 10.6f, 50f);
+
+        /// <summary>Station 4, "family trip": seat everyone with real drags, move the 7, depart, ride, cheer.</summary>
+        IEnumerator PlanAndRide()
+        {
+            game.Play(3);
+            yield return Hold(2f);
+            Begin("plan", new List<Key>
+            {
+                K(0f, Overview, OverviewTall),
+                K(14f, Overview, OverviewTall),
+                K(17f, new Shot(new Vector3(0f, 0.85f, 0.3f), 0f, 40f, 6.3f, 38f), new Shot(new Vector3(0f, 0.85f, 0.3f), 0f, 48f, 9.8f, 50f)),
+                K(60f, new Shot(new Vector3(0f, 0.85f, 0.3f), 6f, 38f, 6.0f, 38f), new Shot(new Vector3(0f, 0.85f, 0.3f), 4f, 46f, 9.4f, 50f)),
+            });
+            yield return Hold(1.2f);
+            yield return Solve();
+            yield return Hold(1.2f);
+            Mark("depart");
+            game.Depart();
+            yield return UntilResult(90f);
+            Mark("result");
+            yield return Hold(7f);
+            End();
+        }
+
+        /// <summary>Station 6 with the tall passenger on the lucky 7 under the low lamp, so the lamp swings past.</summary>
+        IEnumerator Lamp()
+        {
+            game.Play(5);
+            yield return Hold(1f);
+            yield return Arrange(new[] { 3, 4, 0, 5, 2, 1 }, 4, fast: true);
+            yield return Hold(1f);
+            Begin("lamp", new List<Key>
+            {
+                K(0f, new Shot(new Vector3(1.05f, 1.35f, 0.05f), 32f, 18f, 3.4f, 36f), new Shot(new Vector3(1.05f, 1.3f, 0.05f), 30f, 18f, 4.2f, 52f)),
+                K(40f, new Shot(new Vector3(1.05f, 1.35f, 0.05f), 24f, 16f, 3.2f, 36f), new Shot(new Vector3(1.05f, 1.3f, 0.05f), 22f, 16f, 4.0f, 52f)),
+            });
+            Mark("depart");
+            game.Depart();
+            yield return UntilResult(70f);
+            Mark("result");
+            yield return Hold(3f);
+            End();
+        }
+
+        static List<Key> Focus(float side) => new List<Key>
+        {
+            K(0f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), -side * 32f, 22f, 3.9f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), -side * 30f, 22f, 4.8f, 52f)),
+            K(40f, new Shot(new Vector3(side * 0.95f, 1.15f, 0.1f), -side * 24f, 20f, 3.7f, 36f), new Shot(new Vector3(side * 0.95f, 1.1f, 0.1f), -side * 22f, 20f, 4.6f, 52f)),
+        };
+
+        /// <summary>Solves a level off camera, then films the ride.</summary>
+        IEnumerator Ride(string name, int level, IList<Key> path)
+        {
+            game.Play(level);
+            yield return Hold(1f);
+            yield return Solve(fast: true);
+            yield return Hold(1f);
+            Begin(name, path.ToList());
+            Mark("depart");
+            game.Depart();
+            yield return UntilResult(80f);
+            Mark("result");
+            yield return Hold(4f);
+            End();
+        }
+
+        // ---------------------------------------------------------------- Playing
+
+        /// <summary>Plays the solver's best line with real drags.</summary>
+        IEnumerator Solve(bool fast = false)
+        {
+            var path = Solver.Solve(game.Level).Path;
+            for (int i = 1; i < path.Count; i++)
+            {
+                var from = path[i - 1];
+                var to = path[i];
+                if (to.Seven != from.Seven)
+                {
+                    yield return DragSeven(to.Seven, fast);
+                }
+                else
+                {
+                    for (int p = 0; p < to.PassengerCount; p++)
+                        if (to.SeatOf(p) != from.SeatOf(p))
+                        {
+                            yield return DragPassenger(p, to.SeatOf(p), fast);
+                            break;
+                        }
+                }
+                yield return Hold(fast ? 0.35f : 0.75f);
+            }
+        }
+
+        /// <summary>Drags passengers until everyone sits where asked, then moves the 7.</summary>
+        IEnumerator Arrange(int[] seats, int seven, bool fast)
+        {
+            for (int guard = 0; guard < 12; guard++)
+            {
+                var layout = game.Layout;
+                int p = Enumerable.Range(0, seats.Length).FirstOrDefault(i => layout.SeatOf(i) != seats[i]);
+                if (layout.SeatOf(p) == seats[p]) break;
+                yield return DragPassenger(p, seats[p], fast);
+                yield return Hold(0.35f);
+            }
+            if (game.Layout.Seven != seven) yield return DragSeven(seven, fast);
+        }
+
+        IEnumerator DragPassenger(int index, int seat, bool fast)
+        {
+            var who = game.Passengers[index];
+            var grabAt = Vector3.Lerp(who.transform.position, who.HeadCentre, 0.45f);
+            var lift = new Vector3(who.transform.position.x, 0.95f, who.transform.position.z);
+            var drop = Compartment.SeatPoint(seat);
+            drop.y = 0.95f;
+            Mark("drag " + index + " " + seat);
+            yield return Drag(grabAt, lift, drop, fast ? 0.35f : 0.85f);
+        }
+
+        IEnumerator DragSeven(int seat, bool fast)
+        {
+            var plate = game.Layout.Seven;
+            var grabAt = Compartment.PlateHome(plate) + Vector3.up * 0.12f;
+            var lift = Compartment.PlateHome(plate);
+            lift.y = 0.45f;
+            var drop = Compartment.PlateHome(seat);
+            drop.y = 0.45f;
+            Mark("seven " + seat);
+            yield return Drag(grabAt, lift, drop, fast ? 0.35f : 0.95f);
+        }
+
+        IEnumerator Drag(Vector3 grabAt, Vector3 lift, Vector3 drop, float seconds)
+        {
+            Point(grabAt, false);
+            yield return Hold(0.2f);
+            Point(grabAt, true);
+            yield return null;
+            yield return Over(0.12f, t => Point(Vector3.Lerp(grabAt, lift, t), true));
+            yield return Over(seconds, t =>
+            {
+                float e = t * t * (3f - 2f * t);
+                Point(Vector3.Lerp(lift, drop, e) + Vector3.up * (0.12f * Mathf.Sin(e * Mathf.PI)), true);
+            });
+            yield return Hold(0.12f);
+            Point(drop, false);
+            yield return null;
+            yield return null;
+        }
+
+        void Point(Vector3 world, bool down)
+        {
+            var screen = view.WorldToScreenPoint(world);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(screen.x, screen.y), buttons = (ushort)(down ? 1 : 0) });
+        }
+
+        IEnumerator UntilResult(float limit)
+        {
+            var field = typeof(SeatGame).GetField("mode", BindingFlags.NonPublic | BindingFlags.Instance);
+            float end = clock + limit;
+            while (clock < end && field.GetValue(game).ToString() != "Result") yield return null;
+        }
+
+        IEnumerator Hold(float seconds)
+        {
+            float end = clock + seconds;
+            while (clock < end) yield return null;
+        }
+
+        IEnumerator Over(float seconds, Action<float> step)
+        {
+            float start = clock;
+            while (clock - start < seconds)
+            {
+                step(Mathf.Clamp01((clock - start) / seconds));
+                yield return null;
+            }
+            step(1f);
+        }
+
+        // ---------------------------------------------------------------- Camera
+
+        struct Shot
+        {
+            public Vector3 Target;
+            public float Yaw, Pitch, Distance, Fov;
+
+            public Shot(Vector3 target, float yaw, float pitch, float distance, float fov)
+            {
+                Target = target;
+                Yaw = yaw;
+                Pitch = pitch;
+                Distance = distance;
+                Fov = fov;
+            }
+
+            public static Shot Lerp(Shot a, Shot b, float t) => new Shot(Vector3.Lerp(a.Target, b.Target, t), Mathf.LerpAngle(a.Yaw, b.Yaw, t),
+                Mathf.Lerp(a.Pitch, b.Pitch, t), Mathf.Lerp(a.Distance, b.Distance, t), Mathf.Lerp(a.Fov, b.Fov, t));
+        }
+
+        struct Key
+        {
+            public float Time;
+            public Shot Wide, Tall;
+            public bool Cut;
+        }
+
+        static Key K(float time, Shot wide, Shot? tall = null, bool cut = false) =>
+            new Key { Time = time, Wide = wide, Tall = tall ?? wide, Cut = cut };
+
+        Shot ShotAt(float t)
+        {
+            Shot Pick(Key k) => Portrait ? k.Tall : k.Wide;
+            if (t <= keys[0].Time) return Pick(keys[0]);
+            for (int i = 0; i < keys.Count - 1; i++)
+            {
+                var a = keys[i];
+                var b = keys[i + 1];
+                if (t >= b.Time) continue;
+                if (b.Cut || b.Time <= a.Time) return Pick(a);
+                float u = (t - a.Time) / (b.Time - a.Time);
+                u = u * u * (3f - 2f * u);
+                return Shot.Lerp(Pick(a), Pick(b), u);
+            }
+            return Pick(keys[keys.Count - 1]);
+        }
+
+        void LateUpdate()
+        {
+            if (view == null) return;
+            if (keys != null)
+            {
+                var s = ShotAt(takeClock);
+                var turn = Quaternion.Euler(s.Pitch, s.Yaw, 0f);
+                view.transform.rotation = turn;
+                view.transform.position = s.Target + turn * new Vector3(0f, 0f, -s.Distance);
+                view.fieldOfView = s.Fov;
+                view.ResetProjectionMatrix();
+            }
+            ShowOnlyPops();
+        }
+
+        // Only the words that pop out of the scene stay: no panels, buttons, name tags or tooltips.
+        void ShowOnlyPops()
+        {
+            var hud = FindAnyObjectByType<Hud>();
+            if (hud == null) return;
+            foreach (var name in new[] { "tagLayer", "screenLayer", "modalLayer", "tooltip" })
+            {
+                var rect = typeof(Hud).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(hud) as RectTransform;
+                if (rect != null && rect.gameObject.activeSelf) rect.gameObject.SetActive(false);
+            }
+        }
+
+        // ---------------------------------------------------------------- Recording
+
+        float takeClock;
+        string take;
+        int takeFrames;
+
+        void Begin(string name, List<Key> path)
+        {
+            take = name;
+            keys = path;
+            takeClock = 0f;
+            takeFrames = 0;
+            if (!check) video = new FileStream(Path.Combine(outDir, name + ".rgb"), FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 22);
+            log.WriteLine($"{frame} begin {name}");
+        }
+
+        void End()
+        {
+            log.WriteLine($"{frame} end {take} {takeFrames}");
+            log.Flush();
+            video?.Dispose();
+            video = null;
+            take = null;
+        }
+
+        void Mark(string text) => log.WriteLine($"{frame} mark {take} {text}");
+
+        void Update()
+        {
+            // Last frame's picture is finished by now: keep it before this frame draws over it.
+            if (take != null) Capture();
+            clock += Time.deltaTime;
+            if (take != null)
+            {
+                takeClock += Time.deltaTime;
+                log.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0} rumble {1:0.###}", frame, PassengerView.Rumble));
+            }
+            frame++;
+        }
+
+        void Capture()
+        {
+            if (takeFrames == 0 && keys == null) return;
+            Graphics.Blit(big, small);
+            var previous = RenderTexture.active;
+            RenderTexture.active = small;
+            grab.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+            RenderTexture.active = previous;
+            if (check)
+            {
+                // A still every two seconds is enough to judge the framing.
+                if (takeFrames % (Fps * 2) == 0)
+                    File.WriteAllBytes(Path.Combine(outDir, $"{take}_{takeFrames / Fps:000}.png"), grab.EncodeToPNG());
+            }
+            else
+            {
+                grab.GetRawTextureData<byte>().CopyTo(buffer);
+                video.Write(buffer, 0, buffer.Length);
+            }
+            takeFrames++;
+        }
+
+        // ---------------------------------------------------------------- Sound
+
+        void OnSfx(AudioClip clip, float volume, float pitch)
+        {
+            if (log == null || clip == null) return;
+            log.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0} sfx {1} {2:0.###} {3:0.###} {4}", frame, Safe(clip.name), volume, pitch, take ?? "-"));
+            Dump(clip);
+        }
+
+        static string Safe(string name) => name.Replace(' ', '_').Replace('.', '_');
+
+        void Dump(AudioClip clip)
+        {
+            string name = Safe(clip.name);
+            if (!dumped.Add(name)) return;
+            var data = new float[clip.samples * clip.channels];
+            clip.GetData(data, 0);
+            var bytes = new byte[data.Length * 4];
+            Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
+            File.WriteAllBytes(Path.Combine(outDir, "clips", name + ".f32"), bytes);
+            log.WriteLine($"clip {name} {clip.frequency} {clip.channels}");
+        }
+
+        void DumpMusic()
+        {
+            var chug = typeof(Sfx).GetProperty("Chug", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as AudioClip;
+            if (chug != null) Dump(chug);
+            var music = typeof(MusicPlayer).GetField("instance", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
+            if (music == null) return;
+            foreach (var field in new[] { "calm", "drive" })
+            {
+                var source = typeof(MusicPlayer).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(music) as AudioSource;
+                if (source != null && source.clip != null) Dump(source.clip);
+            }
+        }
+    }
+}

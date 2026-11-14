@@ -64,14 +64,16 @@ namespace SeatSeven
         public static Texture2D Get(string id, FaceStyle style, Face face)
         {
             if (Cache.TryGetValue((id, face), out var texture) && texture != null) return texture;
-            texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true)
+            var painted = Pixels(id, style, face);
+            int side = Mathf.RoundToInt(Mathf.Sqrt(painted.Length));
+            texture = new Texture2D(side, side, TextureFormat.RGBA32, true)
             {
                 name = id + " " + face,
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 4,
             };
-            texture.SetPixels32(Pixels(id, style, face));
+            texture.SetPixels32(painted);
             texture.Apply(true);
             Cache[(id, face)] = texture;
             return texture;
@@ -80,10 +82,50 @@ namespace SeatSeven
         /// <summary>The painted face as raw pixels, bottom row first.</summary>
         public static Color32[] Pixels(string id, FaceStyle style, Face face)
         {
-            return ChibiFacePainter.Pixels(style, face);
+            if (CharacterBuilder.Chibi) return ChibiFacePainter.Pixels(style, face);
+            if (PixelCache.TryGetValue((id, face), out var cached)) return cached;
+            const int size = 512;
+            var pixels = new Color32[size * size];
+            float px = 1.3f / size;
+            var eyeAngles = EyeAngles(style);
+            var eye = At(eyeAngles.x, eyeAngles.y);
+            var eyeSize = EyeSize(style);
+            float slant = Slant(style);
+            float cs = Mathf.Cos(slant), sn = Mathf.Sin(slant);
+            var shadow = SkinShade(style.Skin);
+            var mouthAt = At(0f, style.Shape == EyeShape.Big ? -43f : -41.5f);
+
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    var q = new Vector2(((x + 0.5f) / size - 0.5f) * Aspect, (y + 0.5f) / size - 0.5f);
+                    var c = style.Skin;
+
+                    // The fringe and side locks shade the forehead and temples with a crisp edge.
+                    float zig = Mathf.Abs(Mathf.Repeat(q.x * 6.5f + 0.25f, 1f) - 0.5f);
+                    float fringe = q.y - (0.335f - zig * 0.05f);
+                    Over(ref c, shadow, Cover(-fringe, px));
+                    Over(ref c, shadow, Cover(0.585f - Mathf.Abs(q.x) + (q.y + 0.1f) * 0.12f, px));
+                    Over(ref c, shadow, Geo.Smooth(-0.40f, -0.5f, q.y) * 0.5f);
+
+                    Marks(style, q, ref c, px, face, eye, eyeSize);
+                    Blush(style, q, ref c, face, px);
+                    Nose(style, q, ref c, px);
+
+                    float side = q.x < 0f ? -1f : 1f;
+                    var local = new Vector2((q.x - side * eye.x) * side, q.y - eye.y);
+                    // Slant: lifts the outer corner for sharp eyes, lowers it for gentle ones.
+                    var e = new Vector2(local.x * cs + local.y * sn, -local.x * sn + local.y * cs);
+                    Eye(style, face, e, side, eyeSize, ref c, px);
+                    Brow(style, face, new Vector2(local.x, local.y - (eyeSize.y + 0.062f)), ref c, px);
+                    Mouth(style, face, q - mouthAt, ref c, px);
+                    pixels[y * size + x] = c;
+                }
+            PixelCache[(id, face)] = pixels;
+            return pixels;
         }
 
-        public static Color SkinShade(Color skin) => new Color(skin.r * 0.93f, skin.g * 0.78f, skin.b * 0.78f, 1f);
+        public static Color SkinShade(Color skin) => new Color(skin.r * 0.95f, skin.g * 0.85f, skin.b * 0.84f, 1f);
 
         // ---------------------------------------------------------------- Eyes
 
@@ -335,7 +377,7 @@ namespace SeatSeven
             if ((style.Marks & FaceMark.Stubble) != 0)
             {
                 float jaw = Ellipse(q - At(0f, -47f), new Vector2(0.21f, 0.115f));
-                Over(ref c, Geo.Mix(style.Skin, style.Brows, 0.3f), Mathf.Clamp01(-jaw / 0.05f) * 0.5f);
+                Over(ref c, Geo.Mix(style.Skin, style.Brows, 0.3f), Mathf.Clamp01(-jaw / 0.07f) * 0.22f);
             }
             if ((style.Marks & FaceMark.Mustache) != 0)
             {

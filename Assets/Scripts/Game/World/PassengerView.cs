@@ -4,7 +4,7 @@ using UnityEngine;
 namespace SeatSeven
 {
     /// <summary>
-    /// One traveller: an anime-style character from CharacterBuilder, with idle motion, blinking,
+    /// One traveller: a character from CharacterBuilder (simple primitives by default), with idle motion, blinking,
     /// facial expressions and the little reactions the trip asks for.
     /// </summary>
     public sealed class PassengerView : MonoBehaviour
@@ -101,7 +101,11 @@ namespace SeatSeven
             if (face == Face.Normal) ShowFace(Face.Normal);
         }
 
-        void ShowFace(Face shown) => Mats.SetTexture(rig.Face, FacePainter.Get(rig.Spec.Id, rig.Spec.Face, shown));
+        void ShowFace(Face shown)
+        {
+            if (rig.Eyes != null) SimpleCharacter.Show(rig, shown);
+            else Mats.SetTexture(rig.Face, FacePainter.Get(rig.Spec.Id, rig.Spec.Face, shown));
+        }
 
         /// <summary>Shows an expression for a while, then goes back to the resting face.</summary>
         public void Express(Face expression, float seconds)

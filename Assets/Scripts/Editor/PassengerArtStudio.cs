@@ -24,17 +24,20 @@ namespace SeatSeven.EditorTools
         }
 
         [MenuItem("Tools/Seat No.7/Characters/Render Previews")]
-        public static void RenderPreviews()
+        public static void RenderPreviews() => RenderTo(CharacterBuilder.Chibi ? ReviewRoot : "ArtReview/AnimePassengers");
+
+        static void RenderTo(string ReviewRoot)
         {
             Directory.CreateDirectory(ReviewRoot);
-            foreach (string id in Main)
+            // The first render only warms the shaders up, so the first traveller is drawn twice.
+            foreach (string id in new[] { Main[0] }.Concat(Main))
             {
                 var model = CharacterBuilder.Build(Cast.For(id), KindFor(id), id == "conductor");
                 var rig = CharacterRuntime.Create(null, model);
                 try
                 {
                     Render(rig.Root.gameObject, rig, ReviewRoot + "/" + id + ".png", false);
-                    if (id == "nora" || id == "viv" || id == "lin" || id == "rosa")
+                    if (id == "nora" || id == "viv" || id == "lin" || id == "rosa" || id == "mia" || id == "dan")
                         Render(rig.Root.gameObject, rig, ReviewRoot + "/" + id + "_portrait.png", true);
                 }
                 finally { UnityEngine.Object.DestroyImmediate(rig.Root.gameObject); }
@@ -46,6 +49,8 @@ namespace SeatSeven.EditorTools
         [MenuItem("Tools/Seat No.7/Characters/Bake Passenger Models")]
         public static void BakeAll()
         {
+            // The baked prefabs are the chibi cast.
+            CharacterBuilder.Chibi = true;
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Stop play mode before baking character assets.");
             Directory.CreateDirectory(ArtRoot);
             Directory.CreateDirectory("Assets/Resources/ChibiPassengers");
