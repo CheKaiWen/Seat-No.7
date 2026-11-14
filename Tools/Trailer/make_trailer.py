@@ -327,9 +327,9 @@ def soundtrack(f, shots, total):
     mix = music + effects
     fade = np.clip(t / 1.0, 0, 1) * np.clip((total - t) / 1.6, 0, 1)
     mix *= fade
-    peak = np.abs(mix).max()
-    if peak > 0.95:
-        mix *= 0.95 / peak
+    # Bring the whole mix up to a healthy level, with a gentle soft clip on the loudest moments.
+    mix *= 0.9 / max(np.abs(mix).max(), 1e-6) * 1.35
+    mix = np.tanh(mix * 1.1) / np.tanh(1.1) * 0.84
     pcm = (np.clip(mix, -1, 1) * 32767).astype(np.int16)
     return np.stack([pcm, pcm], axis=1)[:int(total * RATE)]
 
